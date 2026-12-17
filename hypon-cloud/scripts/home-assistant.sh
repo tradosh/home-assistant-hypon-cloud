@@ -59,7 +59,11 @@ function update-sensor {
     local sensor_value=${2}
     local sensor_name=${3}
     bashio::log.info "Updating sensor $sensor_name with value $sensor_value"
-    data=$(echo "$sensor_template" | jq .state="$sensor_value")
+    if [ -z "$sensor_value" ] || [ "$sensor_value" = "null" ]; then
+        sensor_value="unknown"
+    fi
+    # Pass the value as a string so non-numeric values can't break the jq filter.
+    data=$(echo "$sensor_template" | jq -c --arg v "$sensor_value" '.state = $v')
     if ! response=$(ha-post-sensor "$data" "$sensor_name"); then
         bashio::log.error "Unable to update sensor $sensor_name in Home Assistant"
     fi
