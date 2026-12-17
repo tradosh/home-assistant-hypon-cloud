@@ -3,7 +3,9 @@
 ## 1.3.7
 - Fixed `Grid Import today` and `Grid Export Amount` to use the meter totals (`kwhimp`/`kwhexp`). Import was missing grid energy used to charge the battery
 - Fixed `Battery Used Today` reading 0 by using `batdischakwh` (renamed "Battery Discharged Today")
-- Added `sensor.solar_pv_generated_today` (`pvkwh`) for the Energy dashboard. `Solar generated today` still uses inverter AC output (`kwhac`) to match hypon.cloud
+- Added `sensor.solar_pv_generated_today` (`pvkwh`) for the Energy dashboard. `Solar generated today` keeps `kwhac` but is renamed "System production today", since it includes battery output
+- Added `sensor.battery_charging_power_now` and `sensor.battery_discharging_power_now` (split from the signed battery power) so HA can integrate battery charge, which the API doesn't report
+- Documented the battery power sign (positive = discharging) and Energy dashboard sensor mapping in the README
 - Split signed `meter_power` into `sensor.grid_import_now` and new `sensor.grid_export_now`, so import no longer goes negative while exporting
 - Fixed real-time W sensors using `device_class: energy` instead of `power`
 - Fixed `Battery Power Flow Now` falling back to house load when no battery field was present

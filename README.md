@@ -34,7 +34,7 @@ cd into the hypon_cloud folder
 The following sensors are available once the addon is installed:
 
 ### Daily Sensors
-- `sensor.solar_generated_today` - Inverter AC generation today (`kwhac`, matches "Generation Today" on hypon.cloud)
+- `sensor.solar_generated_today` - System production today (`kwhac`): solar plus battery output, matching "System Production" on hypon.cloud. Not solar alone
 - `sensor.solar_pv_generated_today` - PV generation today (`pvkwh`); use this for Solar in the HA Energy dashboard
 - `sensor.grid_import_today` - Total grid import today from the meter (`kwhimp`), including grid charging of the battery
 - `sensor.grid_export_amount` - Total grid export today from the meter (`kwhexp`)
@@ -48,8 +48,24 @@ The following sensors are available once the addon is installed:
 - `sensor.grid_import_now` - Grid import power now (W, `meter_power` when positive, otherwise 0)
 - `sensor.grid_export_now` - Grid export power now (W, `meter_power` when negative, as a positive number, otherwise 0)
 - `sensor.power_load_now` - House consumption now (W, `power_load`)
-- `sensor.battery_power_flow_now` - Battery power flow now (W, `power_bat` or `w_cha`)
+- `sensor.battery_power_flow_now` - Battery power now (W, `power_bat` or `w_cha`): positive = discharging, negative = charging
+- `sensor.battery_charging_power_now` - Battery charging power now (W, 0 when not charging)
+- `sensor.battery_discharging_power_now` - Battery discharging power now (W, 0 when not discharging)
 - `sensor.battery_charge_now` - Battery state of charge (%, `soc`)
+
+### Energy dashboard
+
+| Energy dashboard slot | Sensor |
+|---|---|
+| Grid consumption | `sensor.grid_import_today` |
+| Return to grid | `sensor.grid_export_amount` |
+| Solar production | `sensor.solar_pv_generated_today` |
+| Energy out of battery | `sensor.battery_used_today` |
+| Energy into battery | An Integral helper on `sensor.battery_charging_power_now` (see below) |
+
+Hypon's API doesn't report battery energy charged (`batchakwh` is always 0), so create it in Home Assistant: **Settings → Devices & services → Helpers → Create helper → Integral sensor**, input `sensor.battery_charging_power_now`, method **Left**, metric prefix **k**, time unit **Hours**. The add-on polls every `refresh_time` seconds, so a shorter refresh gives a more accurate total.
+
+Hypon fields that are present but not usable: `batchakwh` and `load_from_bat` are always 0, and `load_from_grid` is calculated as `load - load_from_pv`, so it counts battery supply as grid.
 
 ## MQTT Device Controls (Option 2)
 

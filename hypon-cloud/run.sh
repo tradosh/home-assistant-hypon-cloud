@@ -61,7 +61,14 @@ loadSensorData() {
       update-sensor "$GRID_IMPORT_REAL_TIME_TEMPLATE" "$(jq -nr --arg v "$meterPower" '($v | tonumber? // null) as $n | if $n == null then "unknown" elif $n > 0 then $n else 0 end')" $GRID_IMPORT_REAL_TIME_NAME
       update-sensor "$GRID_EXPORT_REAL_TIME_TEMPLATE" "$(jq -nr --arg v "$meterPower" '($v | tonumber? // null) as $n | if $n == null then "unknown" elif $n < 0 then -$n else 0 end')" $GRID_EXPORT_REAL_TIME_NAME
       update-sensor "$POWER_LOAD_REAL_TIME_TEMPLATE" "$(echo "$realTimeData" | jq -r '.data.power_load')" $POWER_LOAD_REAL_TIME_NAME
-      update-sensor "$BATTERY_USE_REAL_TIME_TEMPLATE" "$(echo "$realTimeData" | jq -r '.data.power_bat // .data.w_cha // "unknown"')" $BATTERY_USE_REAL_TIME_NAME
+      # Battery power: positive = discharging, negative = charging (same as HA).
+      # Validated against hypon.cloud's power flow, which labels positive w_cha
+      # as "Discharging". The API's daily battery-charged total (batchakwh) is
+      # always 0, so these split sensors let HA integrate charge/discharge kWh.
+      batteryPower=$(echo "$realTimeData" | jq -r '.data.power_bat // .data.w_cha // empty')
+      update-sensor "$BATTERY_USE_REAL_TIME_TEMPLATE" "${batteryPower:-unknown}" $BATTERY_USE_REAL_TIME_NAME
+      update-sensor "$BATTERY_CHARGING_REAL_TIME_TEMPLATE" "$(jq -nr --arg v "$batteryPower" '($v | tonumber? // null) as $n | if $n == null then "unknown" elif $n < 0 then -$n else 0 end')" $BATTERY_CHARGING_REAL_TIME_NAME
+      update-sensor "$BATTERY_DISCHARGING_REAL_TIME_TEMPLATE" "$(jq -nr --arg v "$batteryPower" '($v | tonumber? // null) as $n | if $n == null then "unknown" elif $n > 0 then $n else 0 end')" $BATTERY_DISCHARGING_REAL_TIME_NAME
       update-sensor "$BATTERY_SOC_REAL_TIME_TEMPLATE" "$(echo "$realTimeData" | jq -r '.data.soc // "unknown"')" $BATTERY_SOC_REAL_TIME_NAME
     else
       bashio::log.error "Realtime data error (code $realTimeResponseCode) - updating auth token"
