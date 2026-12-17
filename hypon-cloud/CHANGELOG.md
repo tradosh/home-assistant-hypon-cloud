@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.8
+- Fixed the add-on failing to build or update on Supervisor 2026.04 and later ("base name ($BUILD_FROM) should not be blank"). The Dockerfile now names its base image (`ghcr.io/home-assistant/base:latest`) instead of relying on Supervisor to supply it
+
 ## 1.3.7
 - Fixed `Grid Import today` and `Grid Export Amount` to use the meter totals (`kwhimp`/`kwhexp`). Import was missing grid energy used to charge the battery
 - Fixed `Battery Used Today` reading 0 by using `batdischakwh` (renamed "Battery Discharged Today")
