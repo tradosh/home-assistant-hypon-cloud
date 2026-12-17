@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.3.7
+- Fixed `Grid Import today` and `Grid Export Amount` to use the meter totals (`kwhimp`/`kwhexp`). Import was missing grid energy used to charge the battery
+- Fixed `Battery Used Today` reading 0 by using `batdischakwh` (renamed "Battery Discharged Today")
+- Added `sensor.solar_pv_generated_today` (`pvkwh`) for the Energy dashboard. `Solar generated today` still uses inverter AC output (`kwhac`) to match hypon.cloud
+- Split signed `meter_power` into `sensor.grid_import_now` and new `sensor.grid_export_now`, so import no longer goes negative while exporting
+- Fixed real-time W sensors using `device_class: energy` instead of `power`
+- Fixed `Battery Power Flow Now` falling back to house load when no battery field was present
+- Real-time response code is now checked separately from the daily data
+- Sensor values and login credentials are now passed to `jq` safely (a non-numeric value or a quote in the password no longer breaks the request)
+- Apply confirmation no longer reports success on any HTTP 200: `/response` returns 200 with `"failed!"` when idle, so the response data is checked and shown in `0 Apply Status`
+- `Slot Power` is now 0-100 % (matches what the inverter stores)
+- Slot defaults now cover all seven days, matching the inverter, so a failed sync can't drop weekends on apply
+- Background slot sync no longer overwrites edits you haven't applied yet
+- MQTT command listener reconnects after a broker restart, sets a last-will, and marks the device offline when the add-on stops
+- Removed the duplicate slot sync at startup
+- Repository URL and maintainer now point to this fork
+
 ## 1.3.6
 - Fixed crash-restart loop when Hypon login fails at startup: replaced one-shot login with a retry loop that waits 60 seconds between attempts instead of exiting
 - Fixed `set -e` crash hazard on all `loginHypon` re-auth calls inside the data refresh loop by suppressing non-zero exit codes with `|| true`

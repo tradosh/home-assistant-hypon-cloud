@@ -59,7 +59,7 @@ loginHypon () {
 
     username=$(bashio::config 'username')
     password=$(bashio::config 'password')
-    loginData=$(echo "$LOGIN_TEMPLATE" | jq .username="\"$username\"" | jq .password="\"$password\"" | jq .oem=null)
+    loginData=$(echo "$LOGIN_TEMPLATE" | jq -c --arg u "$username" --arg p "$password" '.username = $u | .password = $p | .oem = null')
 
     bashio::log.info "Login Start"
 
@@ -207,6 +207,9 @@ waitForInverterResponse200 () {
   local response
   local httpCode
   local responseBody
+  local responseData
+
+  INVERTER_LAST_RESPONSE=""
 
   while [ "$elapsed" -lt "$timeoutSeconds" ]
   do
@@ -219,17 +222,24 @@ waitForInverterResponse200 () {
     httpCode=${response##*$'\n'}
     responseBody=${response%$'\n'*}
 
-    if [ "$httpCode" = "200" ]; then
-      bashio::log.info "Inverter response endpoint returned HTTP 200"
+    # The endpoint always answers HTTP 200 (even when idle it returns
+    # {"data":"failed!"}), so the status code alone proves nothing.
+    # Only treat a response as confirmed when its data does not report failure.
+    responseData=$(echo "$responseBody" | jq -r 'if (.data | type) == "string" then .data else (.data | tostring) end' 2>/dev/null)
+    INVERTER_LAST_RESPONSE="$responseData"
+
+    if [ "$httpCode" = "200" ] && [ -n "$responseData" ] && [ "$responseData" != "null" ] \
+      && ! echo "$responseData" | grep -qi 'fail'; then
+      bashio::log.info "Inverter confirmed update: $responseData"
       return 0
     fi
 
-    bashio::log.debug "Waiting for inverter response endpoint. http=$httpCode elapsed=${elapsed}s"
+    bashio::log.debug "Waiting for inverter confirmation. http=$httpCode data=$responseData elapsed=${elapsed}s"
     sleep "$intervalSeconds"
     elapsed=$((elapsed + intervalSeconds))
   done
 
-  bashio::log.error "Timed out waiting for inverter response endpoint HTTP 200"
+  bashio::log.error "Timed out waiting for inverter confirmation (last response: ${INVERTER_LAST_RESPONSE:-none})"
   bashio::log.debug "Last inverter response body: $responseBody"
   return 1
 }

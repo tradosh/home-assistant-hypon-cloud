@@ -192,10 +192,10 @@ mqtt_init_state() {
       action: "set",
       slot: $slot,
       slots: {
-        "1": {action: "set", mode: $mode, power: $power, start: $start, end: $end, weekdays: {day1: 1, day2: 1, day3: 1, day4: 1, day5: 1, day6: 0, day7: 0}},
-        "2": {action: "set", mode: $mode, power: $power, start: $start, end: $end, weekdays: {day1: 1, day2: 1, day3: 1, day4: 1, day5: 1, day6: 0, day7: 0}},
-        "3": {action: "set", mode: $mode, power: $power, start: $start, end: $end, weekdays: {day1: 1, day2: 1, day3: 1, day4: 1, day5: 1, day6: 0, day7: 0}},
-        "4": {action: "set", mode: $mode, power: $power, start: $start, end: $end, weekdays: {day1: 1, day2: 1, day3: 1, day4: 1, day5: 1, day6: 0, day7: 0}}
+        "1": {action: "set", mode: $mode, power: $power, start: $start, end: $end, weekdays: {day1: 1, day2: 1, day3: 1, day4: 1, day5: 1, day6: 1, day7: 1}},
+        "2": {action: "set", mode: $mode, power: $power, start: $start, end: $end, weekdays: {day1: 1, day2: 1, day3: 1, day4: 1, day5: 1, day6: 1, day7: 1}},
+        "3": {action: "set", mode: $mode, power: $power, start: $start, end: $end, weekdays: {day1: 1, day2: 1, day3: 1, day4: 1, day5: 1, day6: 1, day7: 1}},
+        "4": {action: "set", mode: $mode, power: $power, start: $start, end: $end, weekdays: {day1: 1, day2: 1, day3: 1, day4: 1, day5: 1, day6: 1, day7: 1}}
       }
     }' > "$MQTT_STATE_FILE"
 }
@@ -313,7 +313,7 @@ mqtt_publish_discovery() {
     }')" true
 
   mqtt_publish "$(mqtt_discovery_topic number hypon_${inverterSn}_timemode_power)" "$(jq -nc \
-    --arg name "6. Slot Power" \
+    --arg name "6. Slot Power (%)" \
     --arg uniq "hypon_${inverterSn}_timemode_power" \
     --arg stat "$(mqtt_state_topic power)" \
     --arg cmd "$cmdTopic" \
@@ -326,8 +326,9 @@ mqtt_publish_discovery() {
       cmd_t: $cmd,
       cmd_tpl: "{\"field\":\"power\",\"value\":{{ value }}}",
       min: 0,
-      max: 10000,
+      max: 100,
       step: 1,
+      unit_of_meas: "%",
       mode: "box",
       avty_t: $avty,
       pl_avail: "online",
@@ -750,8 +751,8 @@ mqtt_build_payload_from_state() {
   day3=$(echo "$state" | jq -r --arg slot "$slot" '.slots[$slot].weekdays.day3 // 1')
   day4=$(echo "$state" | jq -r --arg slot "$slot" '.slots[$slot].weekdays.day4 // 1')
   day5=$(echo "$state" | jq -r --arg slot "$slot" '.slots[$slot].weekdays.day5 // 1')
-  day6=$(echo "$state" | jq -r --arg slot "$slot" '.slots[$slot].weekdays.day6 // 0')
-  day7=$(echo "$state" | jq -r --arg slot "$slot" '.slots[$slot].weekdays.day7 // 0')
+  day6=$(echo "$state" | jq -r --arg slot "$slot" '.slots[$slot].weekdays.day6 // 1')
+  day7=$(echo "$state" | jq -r --arg slot "$slot" '.slots[$slot].weekdays.day7 // 1')
 
   if [ "$action" = "disable" ]; then
     jq -nc --arg invsn "$inverterSn" --arg configname "disableTimeMode" --argjson timen "$slot" '{invsn:$invsn,configname:$configname,timen:$timen}'
@@ -823,13 +824,15 @@ mqtt_apply_state() {
 
   if sendInverterConfigPayload "$authToken" "$payload"; then
     mqtt_publish "$(mqtt_apply_status_topic)" "Waiting for inverter response endpoint" true
+    # Accepted by Hypon: the slot is no longer a local-only edit.
+    mqtt_set_slot_dirty false
     if waitForInverterResponse200 "$authToken" "$inverterSn" "$waitTimeoutSeconds" "$waitIntervalSeconds"; then
-      mqtt_publish "$(mqtt_apply_status_topic)" "Update confirmed by inverter response endpoint" true
+      mqtt_publish "$(mqtt_apply_status_topic)" "Confirmed by inverter: ${INVERTER_LAST_RESPONSE}" true
       mqtt_publish "$(mqtt_apply_progress_topic)" "OFF" true
       return 0
     fi
 
-    mqtt_publish "$(mqtt_apply_status_topic)" "Timed out waiting for inverter response endpoint" true
+    mqtt_publish "$(mqtt_apply_status_topic)" "Sent, not confirmed within ${waitTimeoutSeconds}s (inverter: ${INVERTER_LAST_RESPONSE:-no response})" true
     mqtt_publish "$(mqtt_apply_progress_topic)" "OFF" true
     return 1
   else
@@ -860,6 +863,12 @@ mqtt_sync_slot_from_hypon() {
   local day7
 
   inverterSn=$(bashio::config 'inverter_sn')
+
+  if [ -f "$MQTT_STATE_FILE" ] && [ "$(jq -r --arg slot "$slot" '.slots[$slot].dirty // false' "$MQTT_STATE_FILE")" = "true" ]; then
+    bashio::log.info "Skipping TimeMode$slot sync: slot has unapplied changes"
+    return 1
+  fi
+
   response=$(curl -s "$HYPON_URL/inverter/$inverterSn/config/TimeMode$slot" \
     -H "$ACCEPT_HEADER" \
     -H 'User-Agent: Mozilla/5.0' \
@@ -889,8 +898,8 @@ mqtt_sync_slot_from_hypon() {
   day3=$(echo "$body" | jq -r '(.data.timeweekday3 // .timeweekday3 // 1) | tonumber')
   day4=$(echo "$body" | jq -r '(.data.timeweekday4 // .timeweekday4 // 1) | tonumber')
   day5=$(echo "$body" | jq -r '(.data.timeweekday5 // .timeweekday5 // 1) | tonumber')
-  day6=$(echo "$body" | jq -r '(.data.timeweekday6 // .timeweekday6 // 0) | tonumber')
-  day7=$(echo "$body" | jq -r '(.data.timeweekday7 // .timeweekday7 // 0) | tonumber')
+  day6=$(echo "$body" | jq -r '(.data.timeweekday6 // .timeweekday6 // 1) | tonumber')
+  day7=$(echo "$body" | jq -r '(.data.timeweekday7 // .timeweekday7 // 1) | tonumber')
 
   jq \
     --arg slot "$slot" \
@@ -907,13 +916,13 @@ mqtt_sync_slot_from_hypon() {
     --argjson day6 "$day6" \
     --argjson day7 "$day7" \
     '(.slots //= {})
-    | (.slots[$slot] //= {action:"set",mode:"charge",power:100,start:"03:30",end:"05:30",weekdays:{day1:1,day2:1,day3:1,day4:1,day5:1,day6:0,day7:0}})
+    | (.slots[$slot] //= {action:"set",mode:"charge",power:100,start:"03:30",end:"05:30",weekdays:{day1:1,day2:1,day3:1,day4:1,day5:1,day6:1,day7:1}})
     | .slots[$slot].mode = $mode
     | .slots[$slot].action = $action
     | .slots[$slot].power = $power
     | .slots[$slot].start = $start
     | .slots[$slot].end = $end
-    | (.slots[$slot].weekdays //= {day1:1,day2:1,day3:1,day4:1,day5:1,day6:0,day7:0})
+    | (.slots[$slot].weekdays //= {day1:1,day2:1,day3:1,day4:1,day5:1,day6:1,day7:1})
     | .slots[$slot].weekdays.day1 = $day1
     | .slots[$slot].weekdays.day2 = $day2
     | .slots[$slot].weekdays.day3 = $day3
@@ -968,10 +977,11 @@ startMqttSyncLoop() {
   interval=$(mqtt_get_sync_interval)
   bashio::log.info "Starting MQTT Hypon config sync loop every ${interval}s"
 
+  # The control loop already syncs once at startup, so wait first.
   while true
   do
-    mqtt_sync_from_hypon || true
     sleep "$interval"
+    mqtt_sync_from_hypon || true
   done
 }
 
@@ -988,32 +998,32 @@ mqtt_update_state_field() {
     action)
       if [ "$value" = "set" ] || [ "$value" = "disable" ]; then
         jq --arg value "$value" '(.slots //= {})
-          | (.slots[.slot|tostring] //= {action:"set",mode:"charge",power:100,start:"03:30",end:"05:30",weekdays:{day1:1,day2:1,day3:1,day4:1,day5:1,day6:0,day7:0}})
+          | (.slots[.slot|tostring] //= {action:"set",mode:"charge",power:100,start:"03:30",end:"05:30",weekdays:{day1:1,day2:1,day3:1,day4:1,day5:1,day6:1,day7:1}})
           | .slots[.slot|tostring].action=$value
           | .action=$value' "$MQTT_STATE_FILE" > "$MQTT_STATE_FILE.tmp" && mv "$MQTT_STATE_FILE.tmp" "$MQTT_STATE_FILE"
       fi
       ;;
     mode)
       if [ "$value" = "charge" ] || [ "$value" = "discharge" ]; then
-        jq --arg value "$value" '(.slots //= {}) | (.slots[.slot|tostring] //= {action:"set",mode:"charge",power:100,start:"03:30",end:"05:30",weekdays:{day1:1,day2:1,day3:1,day4:1,day5:1,day6:0,day7:0}}) | .slots[.slot|tostring].mode=$value' "$MQTT_STATE_FILE" > "$MQTT_STATE_FILE.tmp" && mv "$MQTT_STATE_FILE.tmp" "$MQTT_STATE_FILE"
+        jq --arg value "$value" '(.slots //= {}) | (.slots[.slot|tostring] //= {action:"set",mode:"charge",power:100,start:"03:30",end:"05:30",weekdays:{day1:1,day2:1,day3:1,day4:1,day5:1,day6:1,day7:1}}) | .slots[.slot|tostring].mode=$value' "$MQTT_STATE_FILE" > "$MQTT_STATE_FILE.tmp" && mv "$MQTT_STATE_FILE.tmp" "$MQTT_STATE_FILE"
       fi
       ;;
     slot)
       value=$(echo "$value" | jq -Rr 'try (tonumber) catch 1 | if . < 1 then 1 elif . > 4 then 4 else . end')
       jq --argjson value "$value" '.slot=$value
         | (.slots //= {})
-        | (.slots[$value|tostring] //= {action:"set",mode:"charge",power:100,start:"03:30",end:"05:30",weekdays:{day1:1,day2:1,day3:1,day4:1,day5:1,day6:0,day7:0}})
+        | (.slots[$value|tostring] //= {action:"set",mode:"charge",power:100,start:"03:30",end:"05:30",weekdays:{day1:1,day2:1,day3:1,day4:1,day5:1,day6:1,day7:1}})
         | .action = (.slots[$value|tostring].action // .action // "set")' "$MQTT_STATE_FILE" > "$MQTT_STATE_FILE.tmp" && mv "$MQTT_STATE_FILE.tmp" "$MQTT_STATE_FILE"
       ;;
     power)
-      value=$(echo "$value" | jq -Rr 'try (tonumber) catch 100 | if . < 0 then 0 elif . > 10000 then 10000 else . end')
-      jq --argjson value "$value" '(.slots //= {}) | (.slots[.slot|tostring] //= {action:"set",mode:"charge",power:100,start:"03:30",end:"05:30",weekdays:{day1:1,day2:1,day3:1,day4:1,day5:1,day6:0,day7:0}}) | .slots[.slot|tostring].power=$value' "$MQTT_STATE_FILE" > "$MQTT_STATE_FILE.tmp" && mv "$MQTT_STATE_FILE.tmp" "$MQTT_STATE_FILE"
+      value=$(echo "$value" | jq -Rr 'try (tonumber) catch 100 | if . < 0 then 0 elif . > 100 then 100 else . end')
+      jq --argjson value "$value" '(.slots //= {}) | (.slots[.slot|tostring] //= {action:"set",mode:"charge",power:100,start:"03:30",end:"05:30",weekdays:{day1:1,day2:1,day3:1,day4:1,day5:1,day6:1,day7:1}}) | .slots[.slot|tostring].power=$value' "$MQTT_STATE_FILE" > "$MQTT_STATE_FILE.tmp" && mv "$MQTT_STATE_FILE.tmp" "$MQTT_STATE_FILE"
       ;;
     start)
-      jq --arg value "$value" '(.slots //= {}) | (.slots[.slot|tostring] //= {action:"set",mode:"charge",power:100,start:"03:30",end:"05:30",weekdays:{day1:1,day2:1,day3:1,day4:1,day5:1,day6:0,day7:0}}) | .slots[.slot|tostring].start=$value' "$MQTT_STATE_FILE" > "$MQTT_STATE_FILE.tmp" && mv "$MQTT_STATE_FILE.tmp" "$MQTT_STATE_FILE"
+      jq --arg value "$value" '(.slots //= {}) | (.slots[.slot|tostring] //= {action:"set",mode:"charge",power:100,start:"03:30",end:"05:30",weekdays:{day1:1,day2:1,day3:1,day4:1,day5:1,day6:1,day7:1}}) | .slots[.slot|tostring].start=$value' "$MQTT_STATE_FILE" > "$MQTT_STATE_FILE.tmp" && mv "$MQTT_STATE_FILE.tmp" "$MQTT_STATE_FILE"
       ;;
     end)
-      jq --arg value "$value" '(.slots //= {}) | (.slots[.slot|tostring] //= {action:"set",mode:"charge",power:100,start:"03:30",end:"05:30",weekdays:{day1:1,day2:1,day3:1,day4:1,day5:1,day6:0,day7:0}}) | .slots[.slot|tostring].end=$value' "$MQTT_STATE_FILE" > "$MQTT_STATE_FILE.tmp" && mv "$MQTT_STATE_FILE.tmp" "$MQTT_STATE_FILE"
+      jq --arg value "$value" '(.slots //= {}) | (.slots[.slot|tostring] //= {action:"set",mode:"charge",power:100,start:"03:30",end:"05:30",weekdays:{day1:1,day2:1,day3:1,day4:1,day5:1,day6:1,day7:1}}) | .slots[.slot|tostring].end=$value' "$MQTT_STATE_FILE" > "$MQTT_STATE_FILE.tmp" && mv "$MQTT_STATE_FILE.tmp" "$MQTT_STATE_FILE"
       ;;
     day1|day2|day3|day4|day5|day6|day7)
       if [ "$value" = "ON" ] || [ "$value" = "on" ] || [ "$value" = "1" ] || [ "$value" = "true" ] || [ "$value" = "True" ]; then
@@ -1021,9 +1031,22 @@ mqtt_update_state_field() {
       else
         value=0
       fi
-      jq --arg field "$field" --argjson value "$value" '(.slots //= {}) | (.slots[.slot|tostring] //= {action:"set",mode:"charge",power:100,start:"03:30",end:"05:30",weekdays:{day1:1,day2:1,day3:1,day4:1,day5:1,day6:0,day7:0}}) | (.slots[.slot|tostring].weekdays //= {day1:1,day2:1,day3:1,day4:1,day5:1,day6:0,day7:0}) | .slots[.slot|tostring].weekdays[$field]=$value' "$MQTT_STATE_FILE" > "$MQTT_STATE_FILE.tmp" && mv "$MQTT_STATE_FILE.tmp" "$MQTT_STATE_FILE"
+      jq --arg field "$field" --argjson value "$value" '(.slots //= {}) | (.slots[.slot|tostring] //= {action:"set",mode:"charge",power:100,start:"03:30",end:"05:30",weekdays:{day1:1,day2:1,day3:1,day4:1,day5:1,day6:1,day7:1}}) | (.slots[.slot|tostring].weekdays //= {day1:1,day2:1,day3:1,day4:1,day5:1,day6:1,day7:1}) | .slots[.slot|tostring].weekdays[$field]=$value' "$MQTT_STATE_FILE" > "$MQTT_STATE_FILE.tmp" && mv "$MQTT_STATE_FILE.tmp" "$MQTT_STATE_FILE"
       ;;
   esac
+
+  # Flag the selected slot as edited-but-not-applied so the background sync
+  # doesn't overwrite it with the inverter's current values.
+  if [ "$field" != "slot" ]; then
+    mqtt_set_slot_dirty true
+  fi
+}
+
+mqtt_set_slot_dirty() {
+  local dirty=${1}
+  jq --argjson dirty "$dirty" '(.slots //= {})
+    | if (.slots[.slot|tostring] // null) != null then .slots[.slot|tostring].dirty = $dirty else . end' \
+    "$MQTT_STATE_FILE" > "$MQTT_STATE_FILE.tmp" && mv "$MQTT_STATE_FILE.tmp" "$MQTT_STATE_FILE"
 }
 
 mqtt_handle_command() {
@@ -1110,15 +1133,23 @@ startMqttControlLoop() {
 
   bashio::log.info "Starting MQTT control loop on topic $commandTopic"
 
+  local -a subArgs=(-h "$host" -p "$port" -t "$commandTopic" -F '%p'
+    --will-topic "$(mqtt_status_topic)" --will-payload "offline" --will-retain)
   if [ -n "$username" ] && [ "$username" != "null" ]; then
-    mosquitto_sub -h "$host" -p "$port" -u "$username" -P "$password" -t "$commandTopic" -F '%p' | while IFS= read -r payload
-    do
-      mqtt_handle_command "$payload"
-    done
-  else
-    mosquitto_sub -h "$host" -p "$port" -t "$commandTopic" -F '%p' | while IFS= read -r payload
-    do
-      mqtt_handle_command "$payload"
-    done
+    subArgs+=(-u "$username" -P "$password")
   fi
+
+  # mosquitto_sub exits when the broker restarts; reconnect instead of
+  # leaving the controls dead. The last-will marks entities unavailable
+  # while the add-on is disconnected.
+  while true
+  do
+    mosquitto_sub "${subArgs[@]}" | while IFS= read -r payload
+    do
+      mqtt_handle_command "$payload"
+    done
+    bashio::log.warning "MQTT command listener disconnected, reconnecting in 10 seconds"
+    sleep 10
+    mqtt_publish "$(mqtt_status_topic)" "online" true
+  done
 }

@@ -8,15 +8,15 @@ This repository contains a Hypon cloud integration for Home Assistant.  This is 
 
 1.	In Home Assistant go to: Settings → Add-ons → Add-on store → ⋮ → Repositories
 2.	Paste this URL:
-```https://github.com/amckee23/home-assistant-hypon-cloud```
-3. Find **Hypon Cloud** under “Hypon Cloud Addon for Home Assistant” and click **Install**.
+```https://github.com/tradosh/home-assistant-hypon-cloud```
+3. Find **Hypon Cloud TR** under “Hypon Cloud Addon for Home Assistant” and click **Install**.
 
-[![Open your Home Assistant instance and show the add add-on repository dialog with a specific repository URL.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Famckee23%2Fhome-assistant-hypon-cloud)
+[![Open your Home Assistant instance and show the add add-on repository dialog with a specific repository URL.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Ftradosh%2Fhome-assistant-hypon-cloud)
 
 ### Method 2: Manual Installation
 
 1. Clone this repository to your local machine:
-git clone https://github.com/amckee23/home-assistant-hypon-cloud hypon_cloud
+git clone https://github.com/tradosh/home-assistant-hypon-cloud hypon_cloud
 cd into the hypon_cloud folder
 
 2. from the top level of the repository run `scp -r -O hypon-cloud [user]@[ip]:/addons`
@@ -34,18 +34,22 @@ cd into the hypon_cloud folder
 The following sensors are available once the addon is installed:
 
 ### Daily Sensors
-- `sensor.solar_generated_today` - The amount of solar energy generated today
-- `sensor.grid_import_today` - The amount of energy imported from the grid today
-- `sensor.grid_export_amount` - The amount of energy exported to the grid today
-- `sensor.energy_consumption_today` - The total energy consumption today
-- `sensor.solar_used_today` - The total amount of solar energy used today
+- `sensor.solar_generated_today` - Inverter AC generation today (`kwhac`, matches "Generation Today" on hypon.cloud)
+- `sensor.solar_pv_generated_today` - PV generation today (`pvkwh`); use this for Solar in the HA Energy dashboard
+- `sensor.grid_import_today` - Total grid import today from the meter (`kwhimp`), including grid charging of the battery
+- `sensor.grid_export_amount` - Total grid export today from the meter (`kwhexp`)
+- `sensor.energy_consumption_today` - The total house consumption today (`load`)
+- `sensor.solar_used_today` - Solar energy used by the house today (`load_from_pv`)
+- `sensor.battery_used_today` - Battery discharged today (`batdischakwh`)
+- `sensor.solar_battery_charge_today` - Solar energy sent to the battery today (`pv_to_bat`)
 
 ### Real Time Sensors
-- `sensor.solar_energy_now` - The amount of solar energy generated in real time
-- `sensor.grid_import_now` - The amount of energy imported from the grid in real time
-- `sensor.power_load_now` - House consumption in real time from Hypon monitor data (`power_load`)
-- `sensor.battery_power_flow_now` - Battery power flow in real time from Hypon monitor data (`power_bat` or `w_cha`)
-- `sensor.battery_charge_now` - Battery state of charge in real time from Hypon monitor data (`soc`)
+- `sensor.solar_energy_now` - PV power now (W, `power_pv`)
+- `sensor.grid_import_now` - Grid import power now (W, `meter_power` when positive, otherwise 0)
+- `sensor.grid_export_now` - Grid export power now (W, `meter_power` when negative, as a positive number, otherwise 0)
+- `sensor.power_load_now` - House consumption now (W, `power_load`)
+- `sensor.battery_power_flow_now` - Battery power flow now (W, `power_bat` or `w_cha`)
+- `sensor.battery_charge_now` - Battery state of charge (%, `soc`)
 
 ## MQTT Device Controls (Option 2)
 
@@ -55,7 +59,7 @@ Each slot (`1` to `4`) stores its own independent `mode`, `power`, `start`, and 
 Required add-on options:
 
 - `enable_mqtt_controls` - Enable MQTT discovery and command listener.
-- `inverter_sn` - Inverter serial number used in Hypon API payloads.
+- `inverter_sn` - Inverter serial number used in Hypon API payloads. Use the inverter's serial, not the battery's (hypon.cloud lists both).
 - `config_put_endpoint` - API path for config writes. Default `/inverter/config`.
 - `config_put_method` - API method for config writes. Default `PUT`.
 - `mqtt_host` - MQTT broker host (for Home Assistant Mosquitto add-on, use `core-mosquitto`).
@@ -81,7 +85,7 @@ How to use from Home Assistant:
 - `Enable Disable Slot` - `set` to create/update slot, `disable` to disable selected slot.
 - `Slot Mode - Charge/Discharge` - Charge or discharge for the selected slot.
 - `Slot Start Time` / `Slot End Time` - Time window for the selected slot.
-- `Slot Power` - Power value for the selected slot.
+- `Slot Power (%)` - Charge/discharge power for the selected slot as a percentage (0-100).
 - Day switches: `Slot Day Monday`, `Slot Day Tuesday`, `Slot Day Wednesday`, `Slot Day Thursday`, `Slot Day Friday`, `Slot Day Saturday`, `Slot Day Sunday` - tick on/off to control which days the selected slot runs.
 - `Apply Selected Slot Settings` - Send current selected-slot settings to Hypon when `mqtt_apply_on_change` is `false`.
 - `Disable Selected Slot` - Sends `disableTimeMode` for the selected slot immediately.
@@ -93,11 +97,13 @@ Apply progress feedback in Home Assistant:
 - `0 Sync Status` (sensor) - shows periodic sync progress/results for `TimeMode1..4` endpoint polling.
 - `Slot 1 Enabled`, `Slot 2 Enabled`, `Slot 3 Enabled`, `Slot 4 Enabled` (binary sensors) - read-only enabled state per slot from MQTT state (`ON` when `time_enable=1`, `OFF` when disabled).
 
-After sending the update, the add-on waits for `HTTP 200` from:
+After sending the update, the add-on polls:
 
 - `https://api.hypon.cloud/v2/inverter/<inverter_sn>/response`
 
-to confirm completion before clearing the in-progress indicator.
+for up to 60 seconds. This endpoint always returns HTTP 200 (it reports `"failed!"` when idle), so an update only counts as confirmed when the response data doesn't report a failure. `0 Apply Status` shows the inverter's last response either way.
+
+Edits you haven't applied yet are kept: the background sync skips any slot with unapplied changes until you apply it or restart the add-on.
 
 Background slot sync endpoint:
 
